@@ -8,6 +8,7 @@ use xiaomi_speaker_control::{
 };
 
 fn main() -> eframe::Result<()> {
+    let _single_instance = ensure_single_instance();
     let cfg: AppConfig = config::load_config();
     let (cmd_tx, cmd_rx) = unbounded();
     let (event_tx, event_rx) = unbounded();
@@ -147,3 +148,76 @@ impl eframe::App for MainShell {
 }
 
 
+
+#[cfg(windows)]
+struct SingleInstanceGuard(*mut core::ffi::c_void);
+
+#[cfg(windows)]
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            #[link(name = "kernel32")]
+            unsafe extern "system" { fn CloseHandle(h: *mut core::ffi::c_void) -> i32; }
+            unsafe { CloseHandle(self.0); }
+        }
+    }
+}
+
+/// 单实例检查：若已有实例在后台运行，直接把旧窗口拉到前台并退出当前新进程。
+#[cfg(windows)]
+fn ensure_single_instance() -> Option<SingleInstanceGuard> {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateMutexW(attrs: *mut core::ffi::c_void, owner: i32, name: *const u16) -> *mut core::ffi::c_void;
+        fn GetLastError() -> u32;
+        fn CloseHandle(h: *mut core::ffi::c_void) -> i32;
+    }
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, ShowWindow, SetForegroundWindow, IsIconic,
+        SW_RESTORE, SW_SHOW, GetWindowThreadProcessId, BringWindowToTop,
+        SetWindowPos, GetWindowTextW, HWND_TOP, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
+    };
+
+    unsafe extern "system" fn enum_cb(hwnd: windows_sys::Win32::Foundation::HWND, lparam: windows_sys::Win32::Foundation::LPARAM) -> windows_sys::core::BOOL {
+        let self_pid = *(lparam as *const u32);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid != 0 && pid != self_pid {
+            let mut buf = [0u16; 64];
+            let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), 64);
+            if n > 0 {
+                let s = String::from_utf16_lossy(&buf[..n as usize]);
+                if s == "小米音箱控制" {
+                    if IsIconic(hwnd) != 0 {
+                        ShowWindow(hwnd, SW_RESTORE);
+                    }
+                    ShowWindow(hwnd, SW_SHOW);
+                    let _ = BringWindowToTop(hwnd);
+                    let _ = SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                    let _ = SetForegroundWindow(hwnd);
+                    return 0; // 找到并处理完毕，停止枚举
+                }
+            }
+        }
+        1
+    }
+
+    let name: Vec<u16> = r"Local\XiaomiSpeakerControl_Lite_SingleInstance_Mutex"
+        .encode_utf16().chain(Some(0)).collect();
+    unsafe {
+        let h = CreateMutexW(std::ptr::null_mut(), 1, name.as_ptr());
+        if h.is_null() {
+            return None; // 极少数失败时不影响正常启动
+        }
+        if GetLastError() == 183 { // ERROR_ALREADY_EXISTS
+            let self_pid = std::process::id();
+            EnumWindows(Some(enum_cb), &self_pid as *const u32 as windows_sys::Win32::Foundation::LPARAM);
+            CloseHandle(h);
+            std::process::exit(0);
+        }
+        Some(SingleInstanceGuard(h))
+    }
+}
+
+#[cfg(not(windows))]
+fn ensure_single_instance() {}

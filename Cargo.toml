@@ -1,6 +1,6 @@
 [package]
 name = "xiaomi-speaker-control"
-version = "0.1.0"
+version = "1.0.1"
 edition = "2021"
 license-file = "LICENSE"
 description = "REDMI 电脑音箱 2 Pro 轻量第三方控制器（替代官方 Xiaomi C-HUB）"

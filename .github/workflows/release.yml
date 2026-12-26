@@ -38,6 +38,7 @@ jobs:
         shell: pwsh
         run: |
           $env:NSISDIR = (Resolve-Path "nsis_tool/nsis-bundle/windows").Path
+          New-Item -ItemType Directory -Force -Path "installer/out" | Out-Null
           & "$env:NSISDIR/makensis.exe" /INPUTCHARSET UTF8 installer/setup.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ls installer/out
