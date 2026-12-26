@@ -10,6 +10,9 @@ pub const PARAM_SOUND_PRESET: u8 = 64;     // 0x40 音效 0..4
 pub const PARAM_SOUND_TONE: u8 = 65;       // 0x41 音效提示音 0/1
 pub const PARAM_VOLUME: u8 = 116;          // 0x74 音量 0..16
 pub const PARAM_CHANNEL: u8 = 133;      // 0x85 通道 0=USB 1=蓝牙 2=AUX
+pub const PARAM_CHANNEL_PROMPT_FLAG: u8 = 134; // 0x86 通道提示音开关 0/1
+pub const PARAM_CHANNEL_PROMPT_VOL: u8 = 135;  // 0x87 通道提示音大小 0=小 1=默认 2=大
+pub const PARAM_POWER_NOTICE: u8 = 142;        // 0x8e 开机/关机提示音（142 极性按 1开0关实现，如真机实测相反再调）
 pub const PARAM_BASE_QUERY: u8 = 144;      // 0x90 BaseQuery
 
 pub fn base_query_frame() -> [u8; 8] {
@@ -56,6 +59,9 @@ pub fn parse_feature_report(buf: &[u8]) -> Result<DeviceState, String> {
         rx_connected: false,
         channel: 0,
         pid: 0xD003,
+        channel_prompt: true,
+        channel_prompt_level: 1,
+        power_notice: true,
     };
 
     let body = &frame[6..];
@@ -78,6 +84,9 @@ pub fn parse_feature_report(buf: &[u8]) -> Result<DeviceState, String> {
                 116 => st.volume = v,
                 119 => st.tx_version = v,
                 121 => st.rx_connected = v != 0,
+                134 => st.channel_prompt = v != 0,
+                135 => st.channel_prompt_level = v.min(2),
+                142 => st.power_notice = v != 0,
                 _ => {}
             }
         } else if i + 2 < body.len() && body[i] == 133 && body[i + 1] == 4 {
@@ -123,6 +132,12 @@ mod tests {
         assert_eq!(st.tx_version, 14);
         assert!(!st.rx_connected);
         assert_eq!(st.channel, 0);
+        assert!(st.channel_prompt);
+        assert_eq!(st.channel_prompt_level, 2);
+        assert!(st.power_notice);
+        assert_eq!(set_param_frame(PARAM_CHANNEL_PROMPT_FLAG, 0), [0xa5, 0x5a, 0xfc, 0x03, 134, 0x02, 0, 0x16]);
+        assert_eq!(set_param_frame(PARAM_CHANNEL_PROMPT_VOL, 2), [0xa5, 0x5a, 0xfc, 0x03, 135, 0x02, 2, 0x16]);
+        assert_eq!(set_param_frame(PARAM_POWER_NOTICE, 1), [0xa5, 0x5a, 0xfc, 0x03, 142, 0x02, 1, 0x16]);
     }
 
     #[test]

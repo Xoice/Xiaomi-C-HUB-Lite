@@ -1,4 +1,4 @@
-//! 本地配置读写（读写 exe 同目录下的 config.json，原子替换）。
+//! 本地配置读写（仅写工作目录内 app/config.json，原子替换）。
 use crate::types::AppConfig;
 use std::path::Path;
 use windows_sys::Win32::Storage::FileSystem::{

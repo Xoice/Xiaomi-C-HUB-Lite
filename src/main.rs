@@ -9,7 +9,7 @@ use xiaomi_speaker_control::{
 
 fn main() -> eframe::Result<()> {
     let _single_instance = ensure_single_instance();
-    let cfg: AppConfig = config::load_config();
+    let mut cfg: AppConfig = config::load_config();
     let (cmd_tx, cmd_rx) = unbounded();
     let (event_tx, event_rx) = unbounded();
     let (quit_now_tx, quit_now_rx) = unbounded::<()>();
@@ -46,12 +46,17 @@ fn main() -> eframe::Result<()> {
         width: 128,
         height: 128,
     };
+    if cfg.window_size.1 < 660.0 {
+        cfg.window_size = (1080.0, 680.0);
+        let _ = config::save_config(&cfg);
+    }
+
     let mut viewport = egui::ViewportBuilder::default()
         .with_icon(window_icon)
         .with_title("小米音箱控制")
         .with_decorations(false)
         .with_inner_size(cfg.window_size)
-        .with_min_inner_size([880.0, 540.0])
+        .with_min_inner_size([960.0, 620.0])
         .with_resizable(true);
 
     if let Some((x, y)) = cfg.window_pos {

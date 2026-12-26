@@ -335,7 +335,13 @@ pub fn current_vendor_interface_paths() -> Vec<String> {
             }
             idx += 1;
             if let Some(p) = interface_path(dev_info, &iface) {
-                out.push(p);
+                // 只统计音箱 VID/PID 白名单接口，避免插拔鼠标键盘触发路径变化误重连
+                let lower = p.to_lowercase();
+                if lower.contains("vid_2717")
+                    && PIDS.iter().any(|pid| lower.contains(&format!("pid_{:04x}", pid)))
+                {
+                    out.push(p);
+                }
             }
         }
         SetupDiDestroyDeviceInfoList(dev_info);

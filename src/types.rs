@@ -102,6 +102,9 @@ pub struct DeviceState {
     pub rx_connected: bool,        // 121
     pub channel: usize,            // 133: 值=2 的下标（0=USB,1=蓝牙,2=AUX,3=混音）
     pub pid: u16,                  // 当前厂商 HID PID: 0xD003(USB) 或 0xD004(蓝牙等)
+    pub channel_prompt: bool,      // 134: 通道提示音开关 1=开 0=关
+    pub channel_prompt_level: u8,  // 135: 通道提示音大小 0=小 1=默认 2=大
+    pub power_notice: bool,        // 142: 开机/关机提示音（142 极性按 1开0关实现，如真机实测相反再调）
 }
 
 impl Default for DeviceState {
@@ -119,6 +122,9 @@ impl Default for DeviceState {
             rx_connected: false,
             channel: 0,
             pid: 0xD003,
+            channel_prompt: true,
+            channel_prompt_level: 1,
+            power_notice: true,
         }
     }
 }
@@ -142,6 +148,9 @@ pub enum Command {
     SetLightBrightness(u8),// 1..10
     SetLightTone(bool),
     SetChannel(u8),        // 133: 0=USB 1=蓝牙 2=AUX
+    SetChannelPrompt(bool),        // 134
+    SetChannelPromptLevel(u8),     // 135: 0=小 1=默认 2=大
+    SetPowerNotice(bool),          // 142
     Reconnect,             // 手动重连/立即读一次
     RefreshState,          // 立即读一次 BaseQuery
     Shutdown,              // 退出 worker
@@ -188,7 +197,7 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    /// 返回 exe 同目录下的 config.json（绿色便携配置，支持任意目录部署）。
+    /// 固定返回工作目录内 app/config.json（绝对路径锚定编译时 manifest 目录，避免外部文件）。
     pub fn path() -> PathBuf {
         // 优先放在 exe 同目录下（绿色便携单文件，随程序拷到任何电脑都可用）；
         // 若 exe 路径获取失败则回退当前工作目录。

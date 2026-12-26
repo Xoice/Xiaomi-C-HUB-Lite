@@ -2,8 +2,9 @@
 use crate::hid::HidDevice;
 use crate::hid::current_vendor_interface_paths;
 use crate::protocol::{
-    PARAM_CHANNEL, PARAM_LIGHT_BRIGHTNESS, PARAM_LIGHT_EFFECT, PARAM_LIGHT_ON, PARAM_LIGHT_TONE,
-    PARAM_SOUND_PRESET, PARAM_SOUND_TONE, PARAM_VOLUME,
+    PARAM_CHANNEL, PARAM_CHANNEL_PROMPT_FLAG, PARAM_CHANNEL_PROMPT_VOL, PARAM_LIGHT_BRIGHTNESS,
+    PARAM_LIGHT_EFFECT, PARAM_LIGHT_ON, PARAM_LIGHT_TONE, PARAM_POWER_NOTICE, PARAM_SOUND_PRESET,
+    PARAM_SOUND_TONE, PARAM_VOLUME,
 };
 use crate::types::{Command, DeviceState, LightEffect, WorkerEvent};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
@@ -143,13 +144,17 @@ impl Worker {
                     }
                     PARAM_LIGHT_BRIGHTNESS => self.state.light_brightness = val,
                     PARAM_LIGHT_TONE => self.state.light_tone = val != 0,
+                    PARAM_CHANNEL_PROMPT_FLAG => self.state.channel_prompt = val != 0,
+                    PARAM_CHANNEL_PROMPT_VOL => self.state.channel_prompt_level = val.min(2),
+                    PARAM_POWER_NOTICE => self.state.power_notice = val != 0,
                     _ => {}
                 }
                 self.emit(WorkerEvent::StateUpdated(self.state.clone()));
                 true
             }
             Err(e) => {
-                self.handle_disconnect(format!("{label}失败：{e}"));
+                // 偶发写失败不关闭句柄（hid.rs 内部已重试 4 次），交由后续轮询/下次操作自然确认断线
+                self.emit(WorkerEvent::Error(format!("{label}失败：{e}（可重试）")));
                 false
             }
         }
@@ -434,6 +439,28 @@ impl Worker {
                                         PARAM_LIGHT_TONE,
                                         u8::from(b),
                                         "设置灯光提示音",
+                                    );
+                                }
+                                Command::SetChannelPrompt(b) => {
+                                    self.write_param_and_update(
+                                        PARAM_CHANNEL_PROMPT_FLAG,
+                                        u8::from(b),
+                                        "设置通道提示音",
+                                    );
+                                }
+                                Command::SetChannelPromptLevel(l) => {
+                                    self.write_param_and_update(
+                                        PARAM_CHANNEL_PROMPT_VOL,
+                                        l.min(2),
+                                        "设置通道提示音大小",
+                                    );
+                                }
+                                Command::SetPowerNotice(b) => {
+                                    // 142 极性按 1开0关实现，如真机实测相反再调
+                                    self.write_param_and_update(
+                                        PARAM_POWER_NOTICE,
+                                        u8::from(b),
+                                        "设置开机/关机提示音",
                                     );
                                 }
                                 Command::SetVolume(_) | Command::SetChannel(_) | Command::Reconnect | Command::RefreshState => {
