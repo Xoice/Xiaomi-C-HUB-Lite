@@ -8,7 +8,7 @@ Unicode true
 
 Name "${APP_NAME}"
 !system 'cmd /c if not exist "out" mkdir "out"'
-OutFile "out\小米音箱控制_Setup_1.0.0.exe"
+OutFile "out\XiaomiSpeakerControl-Setup-1.0.0.exe"
 InstallDir "$LOCALAPPDATA\Programs\XiaomiSpeakerControl"
 InstallDirRegKey HKCU "${UNINST_KEY}" "InstallLocation"
 RequestExecutionLevel user

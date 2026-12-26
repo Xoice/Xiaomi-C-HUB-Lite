@@ -45,7 +45,7 @@
 
 ## 下载与安装
 
-前往右侧 **[Releases](../../releases)** 页面下载最新版本的 `小米音箱控制_Setup_x.x.x.exe`：
+前往右侧 **[Releases](../../releases)** 页面下载最新版本的 `XiaomiSpeakerControl-Setup-x.x.x.exe`：
 
 1. 双击运行安装程序，按简体中文向导选择目录即可（默认安装在 `%LOCALAPPDATA%\Programs\XiaomiSpeakerControl`，无需管理员权限）。
 2. 安装完成后会自动创建桌面快捷方式与开始菜单项，可在 Windows「设置 → 应用」中正常卸载。
