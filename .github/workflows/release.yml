@@ -1,0 +1,56 @@
+name: Build and Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: '版本标签 (例如 v1.0.0)'
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        run: rustup default stable-x86_64-pc-windows-msvc
+
+      - name: Build Rust release binary
+        run: cargo build --release --locked
+
+      - name: Download NSIS portable for packaging
+        shell: bash
+        run: |
+          mkdir -p nsis_tool
+          curl -fL -o nsis.tar.gz "https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis%402.0.4/nsis-bundle-3.13.tar.gz"
+          tar -xzf nsis.tar.gz -C nsis_tool
+          ls nsis_tool/nsis-bundle/windows
+
+      - name: Build NSIS installer
+        shell: pwsh
+        run: |
+          $env:NSISDIR = (Resolve-Path "nsis_tool/nsis-bundle/windows").Path
+          & "$env:NSISDIR/makensis.exe" /INPUTCHARSET UTF8 installer/setup.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ls installer/out
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: XiaomiSpeakerControl-Installer
+          path: installer/out/*.exe
+
+      - name: Release on GitHub
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: installer/out/*.exe
+          generate_release_notes: true

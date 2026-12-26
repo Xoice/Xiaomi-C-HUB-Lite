@@ -1,0 +1,11 @@
+target/
+dist/
+installer/out/
+*.log
+*.tmp
+config.json
+__pycache__/
+.vscode/
+.idea/
+Thumbs.db
+assets/app_icon.o
