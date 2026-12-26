@@ -4,7 +4,7 @@
 >
 > ⚠️ **非官方第三方开源项目**，与小米官方无关。兼容官方 C-HUB 的 B03 协议音箱。
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-brightgreen.svg)
 ![Language](https://img.shields.io/badge/Language-Rust-orange.svg)
 
@@ -90,6 +90,10 @@ cargo build --release
 - 小米、REDMI、Xiaomi C-HUB 及相关商标、原版应用图标的版权归其原权利人所有。本仓库内图标仅用于说明兼容目标设备之用途。
 - 使用者自行承担固件版本差异带来的风险。本项目按「原样」提供，不对因使用本软件造成的任何直接或间接损失承担责任。
 
-## 开源许可
+## 开源许可（License）
 
-本项目代码以 [MIT License](LICENSE) 开源，欢迎提交 Issue 和 Pull Request。
+本项目采用 **MITNC-1.1（MIT + No Capture License）** 许可协议，完整条款见根目录 [LICENSE](LICENSE) 文件。
+
+- **普通用户和开发者完全自由**：你可以自由使用、复制、修改、分发、二次开发甚至商业使用本项目，与 MIT 协议几乎一致。
+- **禁止「Excluded Party」（AI 捕获型厂商）使用**：依据协议第 2 条（No Capture Exclusion），明确保留所有文本与数据挖掘（TDM）权利，拒绝受排除条款约束的 AI 公司（包括但不限于 Anthropic 等满足第 2(a) 条定义的实体）及其爬虫、管道、模型或代理对本项目进行抓取、摄入、训练、微调、评估、基准测试或其他任何形式的利用（Excluded Uses）。
+- **不影响个人使用 AI 工具**：协议第 2(d) 条明确保护普通非受限用户把本代码交给自己的 AI 编程助手做会话级推理辅助（前提是该服务不保留代码用于训练）。
