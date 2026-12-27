@@ -116,7 +116,7 @@ impl TrayManager {
             .with_menu(Box::new(menu))
             .with_tooltip("小米音箱控制 - REDMI 电脑音箱 2 Pro")
             .with_icon(icon)
-            .with_menu_on_left_click(false)
+            .with_menu_on_left_click(cfg!(target_os = "macos"))
             .with_menu_on_right_click(true)
             .build()
             .map_err(|e| format!("创建托盘图标失败: {e}"))?;

@@ -1,6 +1,7 @@
 //! 本地配置读写（仅写工作目录内 app/config.json，原子替换）。
 use crate::types::AppConfig;
 use std::path::Path;
+#[cfg(windows)]
 use windows_sys::Win32::Storage::FileSystem::{
     MoveFileExW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH,
 };
@@ -34,6 +35,10 @@ fn save_config_to(path: &Path, cfg: &AppConfig) -> Result<(), String> {
     let json = serde_json::to_string_pretty(&clean)
         .map_err(|e| format!("序列化配置失败：{e}"))?;
 
+    #[cfg(target_os = "macos")]
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| format!("创建配置目录失败：{e}"))?;
+    }
     let tmp_path = path.with_extension("json.tmp");
     std::fs::write(&tmp_path, json.as_bytes())
         .map_err(|e| format!("写入临时配置文件 {} 失败：{e}", tmp_path.display()))?;

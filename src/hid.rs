@@ -37,15 +37,7 @@ extern "system" {
     ) -> HANDLE;
 }
 
-const VID: u16 = 0x2717;
-// B03 全版本 PID 白名单（来自官方 renderer 源码）：
-// ZH 国内版: D003/D004/D00B/D00C；EN 海外版: D007/D008；SUIT 套装版: D009/D00A
-const PIDS: [u16; 8] = [
-    0xD003, 0xD004, 0xD00B, 0xD00C,
-    0xD007, 0xD008, 0xD009, 0xD00A,
-];
-const TARGET_USAGE_PAGE: u16 = 0xFF00;
-const TARGET_USAGE: u16 = 0x55AA;
+use crate::device_ids::{PIDS, TARGET_USAGE, TARGET_USAGE_PAGE, VID};
 
 /// 64 位 Windows 上 SP_DEVICE_INTERFACE_DETAIL_DATA_W 的 cbSize 固定为 8
 /// （结构体按 4 字节对齐，设备路径从偏移 4 开始，而 cbSize 本身按 ULONG 传入）。
