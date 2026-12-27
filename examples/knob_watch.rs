@@ -1,5 +1,6 @@
 use std::time::{Duration, Instant};
 
+#[cfg(windows)]
 #[link(name = "winmm")]
 unsafe extern "system" {}
 

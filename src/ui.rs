@@ -6,9 +6,11 @@ use egui::{
     Align, Align2, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Frame,
     Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, TextStyle, Vec2, ViewportCommand,
 };
+#[cfg(windows)]
 use windows_sys::Win32::System::ProcessStatus::{
     GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
 };
+#[cfg(windows)]
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 use crate::types::{AppConfig, Command, DeviceState, LightEffect, SoundPreset, TrayAction, WorkerEvent};
 // 全局暗色主题 Tokens
@@ -34,6 +36,8 @@ const SP_LG: f32 = 24.0;
 const CARD_PAD: f32 = 20.0;
 fn load_cjk_font(ctx: &egui::Context) {
     let candidates = [
+        #[cfg(target_os = "macos")]
+        "/System/Library/Fonts/STHeiti Light.ttc",
         r"C:\Windows\Fonts\msyh.ttc",
         r"C:\Windows\Fonts\msyhbd.ttc",
         r"C:\Windows\Fonts\simhei.ttf",
@@ -110,6 +114,17 @@ fn configure_style(ctx: &egui::Context) {
     style.text_styles.insert(TextStyle::Small, FontId::proportional(11.5));
     ctx.set_style(style);
 }
+#[cfg(target_os = "macos")]
+fn current_memory_mb() -> Option<f32> {
+    let mut info = std::mem::MaybeUninit::<libc::proc_taskinfo>::uninit();
+    let size = std::mem::size_of::<libc::proc_taskinfo>() as i32;
+    unsafe {
+        let n = libc::proc_pidinfo(libc::getpid(), libc::PROC_PIDTASKINFO, 0, info.as_mut_ptr().cast(), size);
+        (n == size).then(|| info.assume_init().pti_resident_size as f32 / 1048576.0)
+    }
+}
+
+#[cfg(windows)]
 fn current_memory_mb() -> Option<f32> {
     unsafe {
         let mut counters = PROCESS_MEMORY_COUNTERS {
@@ -264,10 +279,10 @@ impl SpeakerApp {
                 let visible = self.window_visible;
                 if visible {
                     self.window_visible = false;
-                    win32_set_visible(false, false);
+                    set_window_visible(ctx, false, false);
                 } else {
                     self.window_visible = true;
-                    win32_set_visible(true, true);
+                    set_window_visible(ctx, true, true);
                     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(ViewportCommand::Focus);
                 }
@@ -408,7 +423,7 @@ impl SpeakerApp {
         if close_requested && !self.quit_requested {
             self.window_visible = false;
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            win32_set_visible(false, false);
+            set_window_visible(ctx, false, false);
         }
         // 5. 保存窗口位置/大小（非最小化且非最大化）
         let (minimized, maximized, outer_rect) = ctx.input(|i| {
@@ -609,7 +624,7 @@ impl SpeakerApp {
                     ui.painter().line_segment([c + Vec2::new(-d, d), c + Vec2::new(d, -d)], Stroke::new(1.3_f32, col));
                     if resp.clicked() {
                         self.window_visible = false;
-                        win32_set_visible(false, false);
+                        set_window_visible(ctx, false, false);
                     }
                 }
                 "max" => {
@@ -1254,7 +1269,7 @@ fn toggle_switch(ui: &mut egui::Ui, on: bool, id: egui::Id) -> egui::Response {
     resp
 }
 #[cfg(windows)]
-fn win32_set_visible(visible: bool, focus: bool) {
+fn set_window_visible(_ctx: &egui::Context, visible: bool, focus: bool) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         ShowWindow, SetForegroundWindow, IsIconic, SW_RESTORE, SW_SHOW, SW_HIDE,
     };
@@ -1338,4 +1353,13 @@ fn real_window_visible() -> Option<bool> {
     use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
     let h = current_window_handle();
     if h.is_null() { None } else { Some(unsafe { IsWindowVisible(h) } != 0) }
+}
+
+#[cfg(target_os = "macos")]
+fn set_window_visible(ctx: &egui::Context, visible: bool, focus: bool) {
+    crate::worker::WINDOW_VISIBLE.store(visible, std::sync::atomic::Ordering::Relaxed);
+    ctx.send_viewport_cmd(ViewportCommand::Visible(visible));
+    if focus {
+        ctx.send_viewport_cmd(ViewportCommand::Focus);
+    }
 }

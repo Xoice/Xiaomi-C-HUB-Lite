@@ -199,6 +199,10 @@ impl Default for AppConfig {
 impl AppConfig {
     /// 固定返回工作目录内 app/config.json（绝对路径锚定编译时 manifest 目录，避免外部文件）。
     pub fn path() -> PathBuf {
+        #[cfg(target_os = "macos")]
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join("Library/Application Support/Xiaomi-C-HUB-Lite/config.json");
+        }
         // 优先放在 exe 同目录下（绿色便携单文件，随程序拷到任何电脑都可用）；
         // 若 exe 路径获取失败则回退当前工作目录。
         if let Ok(exe) = std::env::current_exe() {

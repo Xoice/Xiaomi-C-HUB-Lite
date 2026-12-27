@@ -9,10 +9,13 @@ use crate::protocol::{
 use crate::types::{Command, DeviceState, LightEffect, WorkerEvent};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+#[cfg(windows)]
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
+#[cfg(windows)]
 use windows_sys::Win32::System::Threading::{
     OpenProcess, TerminateProcess, PROCESS_TERMINATE,
 };
@@ -480,7 +483,7 @@ pub fn spawn_worker(
     event_tx: Sender<WorkerEvent>,
 ) -> std::thread::JoinHandle<()> {
     let builder = std::thread::Builder::new().name("hid-worker".into());
-    let worker = Worker {
+    match builder.spawn(move || Worker {
         cmd_rx,
         event_tx: event_tx.clone(),
         dev: None,
@@ -495,14 +498,14 @@ pub fn spawn_worker(
         last_path_check: Instant::now(),
         consecutive_query_failures: 0,
         was_win_visible: true,
-    };
-    match builder.spawn(move || worker.run()) {
+    }.run()) {
         Ok(h) => h,
         Err(_) => std::thread::spawn(|| {}),
     }
 }
 
 /// 查找正在运行的官方 Xiaomi C-HUB 主进程 PID（排除自身进程）。
+#[cfg(windows)]
 pub fn find_official_c_hub_pids() -> Vec<u32> {
     let mut out = Vec::new();
     // SAFETY: ToolHelp 快照接口按系统约定调用，失败时不解引用无效句柄。
@@ -538,6 +541,7 @@ pub fn find_official_c_hub_pids() -> Vec<u32> {
 }
 
 /// 结束指定 PID 进程，返回错误信息字符串。
+#[cfg(windows)]
 pub fn terminate_processes(pids: &[u32]) -> Result<(), String> {
     let mut failed: Vec<String> = Vec::new();
     let self_pid = std::process::id();
@@ -587,5 +591,21 @@ fn is_main_window_visible() -> bool {
         st.1
     }
 }
-#[cfg(not(windows))]
-fn is_main_window_visible() -> bool { true }
+#[cfg(target_os = "macos")]
+pub(crate) static WINDOW_VISIBLE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+#[cfg(target_os = "macos")]
+fn is_main_window_visible() -> bool {
+    WINDOW_VISIBLE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(target_os = "macos")]
+pub fn find_official_c_hub_pids() -> Vec<u32> {
+    Vec::new()
+}
+
+#[cfg(target_os = "macos")]
+pub fn terminate_processes(_: &[u32]) -> Result<(), String> {
+    Err("请手动退出占用音箱的应用".into())
+}

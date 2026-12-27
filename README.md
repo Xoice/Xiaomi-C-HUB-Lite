@@ -5,7 +5,7 @@
 > ⚠️ **非官方第三方开源项目**，与小米官方无关。兼容官方 C-HUB 的 B03 协议音箱。
 
 [![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
-![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-brightgreen.svg)
+![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20%2B%20macOS-brightgreen.svg)
 ![Language](https://img.shields.io/badge/Language-Rust-orange.svg)
 
 ![界面预览](docs/images/screenshot.png)
@@ -45,7 +45,22 @@
   - 音量只有 17 档是**音箱固件本身的协议限制**（原 App 的 1% 步进只是界面插值显示，发到音箱的依然是 `round(e/6)`），本软件选择真实呈现 17 档。
   - 早期 **B02 固件**使用老式 7 字节帧协议，本版本暂未适配（界面会显示未连接，不会乱发帧损坏设备）。
 
-## 下载与安装
+## macOS 编译和运行
+
+安装 Xcode 命令行工具（`xcode-select --install`）和 [Rust](https://rustup.rs/)，然后在项目根目录执行：
+
+```sh
+rustup update stable
+cargo +stable run --release --locked
+```
+
+运行 `sh installer/package-macos.sh` 可生成本机签名的 `target/release/小米音箱控制.app`。
+
+用 USB 数据线连接音箱。macOS 通过 IOKit 直接访问第 4 号 USB 接口，保留系统音频和媒体按键功能。若接口被占用，请手动退出其他音箱控制程序。可运行 `cargo +stable run --example knob_watch` 单独检查连接，运行前请先退出主程序。
+
+点击菜单栏图标可显示或隐藏面板、调整设置或退出。配置保存在 `~/Library/Application Support/Xiaomi-C-HUB-Lite/config.json`。上面的体积和内存数据来自 Windows 版本。
+
+## Windows 下载与安装
 
 前往右侧 **[Releases](../../releases)** 页面下载最新版本的 `XiaomiSpeakerControl-Setup-x.x.x.exe`：
 
@@ -53,7 +68,7 @@
 2. 安装完成后会自动创建桌面快捷方式与开始菜单项，可在 Windows「设置 → 应用」中正常卸载。
 3. 首次打开若弹出「检测到官方控制程序」，点击「关闭官方程序并继续」即可结束官方后台占用（不会删除或损坏你电脑上的官方软件）。
 
-## 从源码编译
+## Windows 从源码编译
 
 环境要求：Windows 10/11、Rust 稳定版工具链（推荐 `stable-x86_64-pc-windows-msvc` 或 `gnu` 均可直接编译，无需任何第三方 C 库，不依赖 hidapi C 库）。
 
