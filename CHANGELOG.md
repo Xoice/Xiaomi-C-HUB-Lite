@@ -1,5 +1,14 @@
 # 更新日志（Changelog）
 
+## [1.0.3] - 2026-12-27
+
+### 新增
+- **新增 macOS 平台支持（感谢 [@komorebi64](https://github.com/komorebi64) 贡献，PR [#1](https://github.com/Xoice/Xiaomi-C-HUB-Lite/pull/1)）**：
+  - 适配 macOS USB 控制接口（通过 IOKit 直接访问 USB 接口 4 收发 HID 报告，复用 B03 协议与设备白名单，不影响系统音频与多媒体键）。
+  - 适配 macOS 菜单栏托盘（左键菜单显示/隐藏、设置、退出）、中文字体加载、进程内存读取与配置路径（`~/Library/Application Support/Xiaomi-C-HUB-Lite/config.json`）。
+  - 新增 `.app` 应用打包脚本与 GitHub Actions 云端自动构建（产出包含 Apple Silicon 与 Intel 架构的通用版 `.app.zip`）。
+- Windows 同步包含 v1.0.2 的通电/开关机提示音开关、左列双卡片 4px 栅格布局与 HID 稳定性改进。
+
 ## [1.0.2] - 2026-12-27
 
 ### 新增

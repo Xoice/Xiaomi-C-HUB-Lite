@@ -5,10 +5,6 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
-    inputs:
-      version_tag:
-        description: '版本标签 (例如 v1.0.0)'
-        default: 'v1.0.0'
 
 permissions:
   contents: write
@@ -32,7 +28,6 @@ jobs:
           mkdir -p nsis_tool
           curl -fL -o nsis.tar.gz "https://github.com/electron-userland/electron-builder-binaries/releases/download/nsis%402.0.4/nsis-bundle-3.13.tar.gz"
           tar -xzf nsis.tar.gz -C nsis_tool
-          ls nsis_tool/nsis-bundle/windows
 
       - name: Build NSIS installer
         shell: pwsh
@@ -41,7 +36,6 @@ jobs:
           New-Item -ItemType Directory -Force -Path "installer/out" | Out-Null
           & "$env:NSISDIR/makensis.exe" /INPUTCHARSET UTF8 installer/setup.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ls installer/out
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -54,4 +48,118 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: installer/out/*.exe
-          generate_release_notes: true
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Rust targets
+        run: |
+          rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin
+          rustup default stable
+
+      - name: Build universal binary
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+          lipo -create target/aarch64-apple-darwin/release/xiaomi-speaker-control \
+                target/x86_64-apple-darwin/release/xiaomi-speaker-control \
+                -output target/universal-speaker
+
+      - name: Package .app bundle and zip
+        shell: bash
+        run: |
+          VERSION=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          APP="target/XiaomiSpeakerControl.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+          cp target/universal-speaker "$APP/Contents/MacOS/xiaomi-speaker-control"
+          chmod +x "$APP/Contents/MacOS/xiaomi-speaker-control"
+
+          # Generate .icns from RGBA pixel data using built-in Python + iconutil (no external deps)
+          python3 - <<'PY'
+          import os, struct, zlib, subprocess
+
+          raw = open("assets/tray_icon.rgba", "rb").read()
+          w = h = 128
+          src_size = 128
+
+          def resize_nearest(raw_bytes, sw, sh, dw, dh):
+              out = bytearray(dw * dh * 4)
+              for y in range(dh):
+                  sy = int(y * sh / dh)
+                  for x in range(dw):
+                      sx = int(x * sw / dw)
+                      si = (sy * sw + sx) * 4
+                      di = (y * dw + x) * 4
+                      out[di:di+4] = raw_bytes[si:si+4]
+              return bytes(out)
+
+          def write_png(path, rgba, width, height):
+              rows = bytearray()
+              stride = width * 4
+              for y in range(height):
+                  rows.append(0)
+                  rows.extend(rgba[y*stride:(y+1)*stride])
+              def chunk(tag, data):
+                  return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+              png = b"\x89PNG\r\n\x1a\n"
+              png += chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+              png += chunk(b"IDAT", zlib.compress(bytes(rows), 9))
+              png += chunk(b"IEND", b"")
+              open(path, "wb").write(png)
+
+          os.makedirs("target/speaker.iconset", exist_ok=True)
+          for base in [16, 32, 128, 256, 512]:
+              for scale in [1, 2]:
+                  sz = base * scale
+                  rgba = resize_nearest(raw, src_size, src_size, sz, sz)
+                  suffix = "" if scale == 1 else "@2x"
+                  write_png(f"target/speaker.iconset/icon_{base}x{base}{suffix}.png", rgba, sz, sz)
+          PY
+          iconutil -c icns target/speaker.iconset -o "$APP/Contents/Resources/icon.icns"
+
+          cat > "$APP/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>小米音箱控制</string>
+            <key>CFBundleDisplayName</key><string>小米音箱控制</string>
+            <key>CFBundleIdentifier</key><string>io.github.xoice.xiaomi-speaker-control</string>
+            <key>CFBundleExecutable</key><string>xiaomi-speaker-control</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleIconFile</key><string>icon.icns</string>
+            <key>CFBundleVersion</key><string>$VERSION</string>
+            <key>CFBundleShortVersionString</key><string>$VERSION</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+          </dict>
+          </plist>
+          PLIST
+
+          codesign --force --deep --sign - "$APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "target/XiaomiSpeakerControl-macOS-universal-${VERSION}.zip"
+          ls -lh "target/XiaomiSpeakerControl-macOS-universal-${VERSION}.zip"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: XiaomiSpeakerControl-macOS-zip
+          path: target/XiaomiSpeakerControl-macOS-universal-*.zip
+
+      - name: Release on GitHub
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: target/XiaomiSpeakerControl-macOS-universal-*.zip
+          body: |
+            ### 版本说明
+            - **Windows 10 / 11**：下载 `XiaomiSpeakerControl-Setup-*.exe`（简体中文安装向导，支持直接覆盖旧版更新）。
+            - **macOS（Apple Silicon + Intel 通用版）**：下载 `XiaomiSpeakerControl-macOS-universal-*.zip`，解压后将 `XiaomiSpeakerControl.app` 拖入「应用程序」文件夹。
+              - 首次打开请**右键 →「打开」**；若系统提示「App 已损坏」，在终端执行：
+                `xattr -cr /Applications/XiaomiSpeakerControl.app`
+              - 请使用 USB 数据线连接音箱以启用控制功能。
+
+            感谢 [@komorebi64](https://github.com/komorebi64) 贡献 macOS 平台支持！

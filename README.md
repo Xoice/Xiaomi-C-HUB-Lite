@@ -45,7 +45,21 @@
   - 音量只有 17 档是**音箱固件本身的协议限制**（原 App 的 1% 步进只是界面插值显示，发到音箱的依然是 `round(e/6)`），本软件选择真实呈现 17 档。
   - 早期 **B02 固件**使用老式 7 字节帧协议，本版本暂未适配（界面会显示未连接，不会乱发帧损坏设备）。
 
-## macOS 编译和运行
+## macOS 下载与安装
+
+前往右侧 **[Releases](../../releases)** 页面下载 `XiaomiSpeakerControl-macOS-universal-*.zip`（同时支持 Apple 芯片 M 系列与 Intel Mac）：
+
+1. 解压后得到 `XiaomiSpeakerControl.app`（系统显示名为「小米音箱控制」），将其拖入「应用程序」文件夹。
+2. 首次运行由于未使用 Apple 开发者证书公证，系统可能提示无法验证开发者：
+   - 推荐方式：在「应用程序」中**右键点击该应用图标 → 选择「打开」**，在弹窗中再点「打开」；
+   - 若提示「App 已损坏」或直接拦截，打开「终端」执行：
+     ```sh
+     xattr -cr /Applications/XiaomiSpeakerControl.app
+     ```
+     然后再双击打开。
+3. 用 USB 数据线连接音箱（灯效/音效/输入源控制走 USB HID，与 Windows 一致），在 macOS「系统设置 → 声音 → 输出」中选择该音箱作为外置耳机输出。
+
+## macOS 自行编译
 
 安装 Xcode 命令行工具（`xcode-select --install`）和 [Rust](https://rustup.rs/)，然后在项目根目录执行：
 
@@ -100,6 +114,11 @@ cargo build --release
 - **读状态（Feature Report，129 字节）**：首字节 report id 为 `0`，发送 `BaseQuery` 帧 `A5 5A FC 03 90 03 00 16`，随后 `HidD_GetFeature` 读回全量状态线性表。
 - **写参数（Output Report，257 字节）**：首字节 report id 为 `0`，发送 `A5 5A FC 03 <param> 02 <value> 16`，无回包。
 - **安全提醒**：该固件 HID 接口对非标帧敏感，乱发变体帧可能导致 HID 卡死并连带拖慢系统 USB 音频滑块，因此本软件严格只发送官方规范帧。
+
+## 贡献者
+
+- [@Xoice](https://github.com/Xoice)：项目作者，协议逆向、Rust 客户端、Windows 版本与界面。
+- [@komorebi64](https://github.com/komorebi64)：macOS 平台适配（IOKit USB HID 后端、菜单栏托盘与应用打包，PR #1）。
 
 ## 免责声明（Disclaimer）
 
