@@ -87,6 +87,7 @@ struct MainShell {
     tray: Option<TrayManager>,
     worker_handle: Option<std::thread::JoinHandle<()>>,
     cleaned_up: bool,
+    last_tray_sync: Option<(u8, u8, bool, bool, bool)>,
 }
 
 impl MainShell {
@@ -100,6 +101,7 @@ impl MainShell {
             tray,
             worker_handle: Some(worker_handle),
             cleaned_up: false,
+            last_tray_sync: None,
         }
     }
 
@@ -130,12 +132,19 @@ impl eframe::App for MainShell {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
 
         if let Some(tray) = self.tray.as_mut() {
+            let mut had_tray_action = false;
             for action in tray.poll_actions() {
+                had_tray_action = true;
                 self.app.handle_tray_action(action, ctx);
             }
             let (state, muted) = self.app.current_state();
             let window_visible = self.app.window_visible();
-            tray.sync_state(&state, muted, window_visible);
+            // 仅在状态变化时同步托盘（避免每帧调用 Shell_NotifyIconW 和 CheckMenuItem 导致系统消息循环持续被唤醒）
+            let snapshot = (state.volume, state.sound_preset, state.rgb_light_on, muted, window_visible);
+            if had_tray_action || self.last_tray_sync != Some(snapshot) {
+                tray.sync_state(&state, muted, window_visible);
+                self.last_tray_sync = Some(snapshot);
+            }
         }
 
         self.app.update_frame(ctx, frame);

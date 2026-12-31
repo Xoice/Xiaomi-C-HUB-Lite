@@ -649,7 +649,9 @@ fn is_main_window_visible() -> bool {
         let state = &mut *(lparam as *mut (u32, bool));
         let mut pid = 0u32;
         GetWindowThreadProcessId(hwnd, &mut pid);
-        if pid == state.0 && IsWindowVisible(hwnd) != 0 {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IsIconic, GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_TOOLWINDOW};
+        let is_tool = (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_TOOLWINDOW as isize) != 0;
+        if pid == state.0 && IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 && !is_tool {
             // 只统计有可见标题栏的主窗口，忽略隐藏消息窗口（我们的主窗口即使隐藏，IsWindowVisible 已为 false）
             state.1 = true;
             return 0;

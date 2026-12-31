@@ -219,43 +219,8 @@ fn wake_main_window() {}
 
 #[cfg(windows)]
 fn win32_show_main_window() {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        EnumWindows, IsWindow, ShowWindow, SetForegroundWindow, IsIconic,
-        SW_RESTORE, SW_SHOW, GetWindowThreadProcessId, BringWindowToTop, SetWindowPos,
-        HWND_TOP, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-    };
-    unsafe extern "system" fn cb(hwnd: windows_sys::Win32::Foundation::HWND, lparam: windows_sys::Win32::Foundation::LPARAM) -> windows_sys::core::BOOL {
-        let pid_out = lparam as *mut u32;
-        let my_pid = *pid_out;
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, &mut pid);
-        if pid != 0 && pid == my_pid {
-            // 找标题为「小米音箱控制」的顶层窗口（排除托盘隐藏消息窗口）
-            use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowTextW;
-            let mut buf = [0u16; 64];
-            let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), 64);
-            if n > 0 {
-                let s = String::from_utf16_lossy(&buf[..n as usize]);
-                if s == "小米音箱控制" {
-                    if IsIconic(hwnd) != 0 {
-                        ShowWindow(hwnd, SW_RESTORE);
-                    } else {
-                        ShowWindow(hwnd, SW_SHOW);
-                    }
-                    let _ = BringWindowToTop(hwnd);
-                    let _ = SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-                    let _ = SetForegroundWindow(hwnd);
-                    return 0;
-                }
-            }
-        }
-        1
-    }
-    unsafe {
-        let mut my_pid = std::process::id();
-        EnumWindows(Some(cb), &mut my_pid as *mut u32 as windows_sys::Win32::Foundation::LPARAM);
-        let _ = IsWindow;
-    }
+    // 统一走与隐藏对称的恢复逻辑（去掉 TOOLWINDOW、SW_RESTORE、置前）
+    crate::ui::set_main_window_visible(true, true);
 }
 #[cfg(not(windows))]
 fn win32_show_main_window() {}

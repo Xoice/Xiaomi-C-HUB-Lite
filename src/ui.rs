@@ -359,12 +359,79 @@ impl SpeakerApp {
         let _ = crate::config::save_config(&self.cfg);
     }
     pub fn update_frame(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        // 用系统真实窗口可见性同步内部标志（托盘直接回调恢复窗口时也能保持一致）
         #[cfg(windows)]
-        if !self.quit_requested {
-            if let Some(real_vis) = real_window_visible() {
-                self.window_visible = real_vis;
+        {
+            self.window_visible = WINDOW_SHOWN.load(std::sync::atomic::Ordering::Relaxed);
+        }
+        // 用系统真实窗口可见性同步内部标志（托盘直接回调恢复窗口时也能保持一致）
+
+        // 窗口隐藏到托盘时：只消费 worker 事件更新内存缓存，不做任何 egui 绘制、不发任何重绘请求。
+        // 这样事件循环在空闲时彻底进入 ControlFlow::Wait 睡眠，杜绝隐藏窗口下 OpenGL 空转占用 CPU。
+        let is_minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        if (!self.window_visible || is_minimized) && !self.quit_requested {
+            while let Ok(ev) = self.event_rx.try_recv() {
+                match ev {
+                    WorkerEvent::Connected(st) | WorkerEvent::StateUpdated(st) => {
+                        if !self.dragging_volume {
+                            self.state.volume = st.volume;
+                            if st.volume > 0 {
+                                self.muted = false;
+                                self.last_nonzero_volume = st.volume;
+                            } else {
+                                self.muted = true;
+                            }
+                        }
+                        if !self.dragging_brightness {
+                            self.state.light_brightness = st.light_brightness.clamp(1, 10);
+                        }
+                        self.state.light_effect = st.light_effect;
+                        self.state.light_tone = st.light_tone;
+                        self.state.rgb_light_on = st.rgb_light_on;
+                        self.state.sound_preset = st.sound_preset;
+                        self.state.sound_tone = st.sound_tone;
+                        self.state.tx_version = st.tx_version;
+                        self.state.bt_version = st.bt_version;
+                        self.state.rx_connected = st.rx_connected;
+                        self.state.channel = st.channel;
+                        self.state.pid = st.pid;
+                        self.state.channel_prompt = st.channel_prompt;
+                        self.state.channel_prompt_level = st.channel_prompt_level;
+                        self.state.power_notice = st.power_notice;
+                        if !self.dragging_eq {
+                            self.state.eq = st.eq;
+                        }
+                        self.connected = true;
+                    }
+                    WorkerEvent::Disconnected(reason) => {
+                        self.connected = false;
+                        self.disconnect_reason = reason;
+                    }
+                    WorkerEvent::Error(msg) | WorkerEvent::Notice(msg) => {
+                        self.status_note = Some((msg, Instant::now(), false));
+                    }
+                }
             }
+            // 只检查官方冲突一次 & 托盘菜单点击事件（托盘事件通过 main.rs 处理，点击会发 request_repaint）
+            #[cfg(windows)]
+            if is_minimized {
+                static LAST_TRIM_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+                let last = LAST_TRIM_MS.load(std::sync::atomic::Ordering::Relaxed);
+                if now_ms.saturating_sub(last) > 15_000 {
+                    LAST_TRIM_MS.store(now_ms, std::sync::atomic::Ordering::Relaxed);
+                    std::thread::spawn(|| {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                        #[link(name = "psapi")]
+                        unsafe extern "system" { fn EmptyWorkingSet(hProcess: *mut core::ffi::c_void) -> i32; }
+                        unsafe { EmptyWorkingSet(windows_sys::Win32::System::Threading::GetCurrentProcess()); }
+                    });
+                }
+            }
+            if !self.conflict_checked_once {
+                self.conflict_checked_once = true;
+                self.check_official_conflicts(false);
+            }
+            return;
         }
         let _ = frame;
         let now = Instant::now();
@@ -1536,32 +1603,56 @@ fn toggle_switch(ui: &mut egui::Ui, on: bool, id: egui::Id) -> egui::Response {
 }
 #[cfg(windows)]
 fn set_window_visible(_ctx: &egui::Context, visible: bool, focus: bool) {
+    set_main_window_visible(visible, focus);
+}
+
+/// Windows 下最小化到托盘：最小化 + TOOLWINDOW（不在任务栏显示），避免 SW_HIDE 导致 OpenGL WM_PAINT/SwapBuffers 死循环。
+#[cfg(windows)]
+pub static WINDOW_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+pub fn set_main_window_visible(visible: bool, focus: bool) {
+    WINDOW_SHOWN.store(visible, std::sync::atomic::Ordering::Relaxed);
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        ShowWindow, SetForegroundWindow, IsIconic, SW_RESTORE, SW_SHOW, SW_HIDE,
+        ShowWindow, SetForegroundWindow, SW_RESTORE, SW_MINIMIZE, SW_SHOW,
+        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE,
+        WS_EX_TOOLWINDOW, WS_EX_APPWINDOW, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE, SWP_FRAMECHANGED,
     };
+    let hwnd = current_window_handle();
+    if hwnd.is_null() {
+        return;
+    }
     unsafe {
-        let hwnd = current_window_handle();
-        if hwnd.is_null() {
-            return;
-        }
+        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
         if visible {
-            if IsIconic(hwnd) != 0 {
-                ShowWindow(hwnd, SW_RESTORE);
-            }
+            // 恢复任务栏可见样式并还原最小化窗口
+            let new_ex = (ex | WS_EX_APPWINDOW as isize) & !(WS_EX_TOOLWINDOW as isize);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
+            SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            ShowWindow(hwnd, SW_RESTORE);
             ShowWindow(hwnd, SW_SHOW);
             if focus {
                 SetForegroundWindow(hwnd);
             }
         } else {
-            ShowWindow(hwnd, SW_HIDE);
-            #[link(name = "psapi")]
-            unsafe extern "system" {
-                fn EmptyWorkingSet(hProcess: *mut core::ffi::c_void) -> i32;
-            }
-            EmptyWorkingSet(windows_sys::Win32::System::Threading::GetCurrentProcess());
+            // 先隐藏任务栏按钮（TOOLWINDOW），再最小化窗口（保持 IsWindow 可见状态，杜绝隐藏窗口 GL WM_PAINT 风暴）
+            let new_ex = (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
+            SetWindowPos(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+            ShowWindow(hwnd, SW_MINIMIZE);
+            // 延迟 600ms 在后台线程回收一次工作集（等最小化动画与最后一帧提交完成），
+            // 既避免 SW_HIDE 的 OpenGL WM_PAINT 死循环，又能把驱动缓存换出到磁盘，驻留物理内存降到几 MB。
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(600));
+                #[link(name = "psapi")]
+                unsafe extern "system" {
+                    fn EmptyWorkingSet(hProcess: *mut core::ffi::c_void) -> i32;
+                }
+                EmptyWorkingSet(windows_sys::Win32::System::Threading::GetCurrentProcess());
+            });
         }
     }
 }
+
 #[cfg(windows)]
 fn current_window_handle() -> windows_sys::Win32::Foundation::HWND {
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
@@ -1613,12 +1704,6 @@ unsafe fn apply_dwm_dark_frame() {
     }
     let none_color: u32 = 0xFFFFFFFE; // DWMWA_COLOR_NONE
     set_attr(hwnd, 34, &none_color as *const u32 as *const _, 4); // DWMWA_BORDER_COLOR
-}
-#[cfg(windows)]
-fn real_window_visible() -> Option<bool> {
-    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
-    let h = current_window_handle();
-    if h.is_null() { None } else { Some(unsafe { IsWindowVisible(h) } != 0) }
 }
 
 #[cfg(target_os = "macos")]
