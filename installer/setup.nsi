@@ -7,7 +7,7 @@ Unicode true
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\XiaomiSpeakerControl"
 
 Name "${APP_NAME}"
-OutFile "out\XiaomiSpeakerControl-Setup-1.0.3.exe"
+OutFile "out\XiaomiSpeakerControl-Setup-1.0.4.exe"
 InstallDir "$LOCALAPPDATA\Programs\XiaomiSpeakerControl"
 InstallDirRegKey HKCU "${UNINST_KEY}" "InstallLocation"
 RequestExecutionLevel user
@@ -45,7 +45,7 @@ Section "主程序" SecMain
     ; 写入卸载信息与注册表
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     WriteRegStr HKCU "${UNINST_KEY}" "DisplayName" "${APP_NAME}"
-    WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "1.0.3"
+    WriteRegStr HKCU "${UNINST_KEY}" "DisplayVersion" "1.0.4"
     WriteRegStr HKCU "${UNINST_KEY}" "Publisher" "Xiaomi Speaker Control"
     WriteRegStr HKCU "${UNINST_KEY}" "DisplayIcon" "$INSTDIR\${APP_EXE},0"
     WriteRegStr HKCU "${UNINST_KEY}" "InstallLocation" "$INSTDIR"

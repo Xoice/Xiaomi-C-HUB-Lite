@@ -34,6 +34,11 @@ const SP_SM: f32 = 8.0;
 const SP_MD: f32 = 16.0;
 const SP_LG: f32 = 24.0;
 const CARD_PAD: f32 = 20.0;
+const EQ_COLLAPSED_H: f32 = 52.0;
+const EQ_EXPANDED_H: f32 = 288.0;
+const EQ_FREQ_LABELS: [&str; 10] = [
+    "31Hz", "63Hz", "125Hz", "250Hz", "500Hz", "1kHz", "2kHz", "4kHz", "8kHz", "16kHz",
+];
 fn load_cjk_font(ctx: &egui::Context) {
     let candidates = [
         #[cfg(target_os = "macos")]
@@ -155,6 +160,10 @@ pub struct SpeakerApp {
     pending_brightness: u8,
     dragging_brightness: bool,
     last_bri_sent: Option<(u8, Instant)>,
+    // 均衡器折叠与拖动状态
+    eq_expanded: bool,
+    dragging_eq: bool,
+    last_eq_sent: Option<Instant>,
     // 窗口与关闭
     quit_requested: bool,
     window_visible: bool,
@@ -218,6 +227,9 @@ impl SpeakerApp {
             pending_brightness: 0,
             dragging_brightness: false,
             last_bri_sent: None,
+            eq_expanded: false,
+            dragging_eq: false,
+            last_eq_sent: None,
             quit_requested: false,
             window_visible: true,
             shutdown_sent: false,
@@ -241,6 +253,29 @@ impl SpeakerApp {
     }
     fn send_cmd(&self, cmd: Command) {
         let _ = self.cmd_tx.send(cmd);
+    }
+    fn toggle_eq_expanded(&mut self, ctx: &egui::Context) {
+        let delta_h = EQ_EXPANDED_H - EQ_COLLAPSED_H + SP_LG;
+        self.eq_expanded = !self.eq_expanded;
+        let signed_delta = if self.eq_expanded { delta_h } else { -delta_h };
+        let (cur_size, outer_pos, monitor_size) = ctx.input(|i| {
+            let v = i.viewport();
+            let size = v.inner_rect.map(|r| r.size()).unwrap_or_else(|| self.cfg.window_size.into());
+            (size, v.outer_rect.map(|r| r.min), v.monitor_size)
+        });
+        let max_h = monitor_size.map(|m| (m.y - 64.0).max(620.0)).unwrap_or(1440.0);
+        let new_h = (cur_size.y + signed_delta).clamp(620.0, max_h);
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(Vec2::new(cur_size.x, new_h)));
+        // 展开后若底边超出屏幕工作区，尽量把窗口上移保持在屏幕内
+        if let (Some(pos), Some(mon)) = (outer_pos, monitor_size) {
+            let max_bottom = mon.y - 16.0;
+            if pos.y + new_h > max_bottom {
+                let new_y = (max_bottom - new_h).max(8.0);
+                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(egui::pos2(pos.x, new_y)));
+            }
+        }
+        self.dragging_eq = false;
+        ctx.request_repaint();
     }
     fn is_muted(&self) -> bool {
         self.muted || self.state.volume == 0
@@ -364,6 +399,9 @@ impl SpeakerApp {
                     self.state.channel_prompt = st.channel_prompt;
                     self.state.channel_prompt_level = st.channel_prompt_level;
                     self.state.power_notice = st.power_notice;
+                    if !self.dragging_eq {
+                        self.state.eq = st.eq;
+                    }
                 }
                 WorkerEvent::StateUpdated(st) => {
                     if !self.dragging_volume {
@@ -391,6 +429,9 @@ impl SpeakerApp {
                     self.state.channel_prompt = st.channel_prompt;
                     self.state.channel_prompt_level = st.channel_prompt_level;
                     self.state.power_notice = st.power_notice;
+                    if !self.dragging_eq {
+                        self.state.eq = st.eq;
+                    }
                 }
                 WorkerEvent::Disconnected(reason) => {
                     self.connected = false;
@@ -452,7 +493,7 @@ impl SpeakerApp {
         let visible = self.window_visible;
         if !visible {
             ctx.request_repaint_after(Duration::from_secs(5));
-        } else if self.dragging_volume || self.dragging_brightness {
+        } else if self.dragging_volume || self.dragging_brightness || self.dragging_eq {
             ctx.request_repaint_after(Duration::from_millis(33));
         } else {
             ctx.request_repaint_after(Duration::from_millis(500));
@@ -538,11 +579,17 @@ impl SpeakerApp {
                                 ui.spacing_mut().item_spacing.y = SP_LG;
                                 ui.set_width(right_w);
                                 let sound_h = 164.0_f32.min(body_h * 0.4);
-                                let light_h = (body_h - sound_h - SP_LG).max(200.0);
+                                let eq_slot_h = if self.eq_expanded { EQ_EXPANDED_H } else { EQ_COLLAPSED_H };
+                                let light_h = (body_h - sound_h - eq_slot_h - 2.0 * SP_LG).max(180.0);
                                 ui.allocate_ui_with_layout(
                                     Vec2::new(right_w, sound_h),
                                     egui::Layout::top_down(Align::Min),
                                     |ui| { self.draw_sound_card(ui, sound_h, right_w); },
+                                );
+                                ui.allocate_ui_with_layout(
+                                    Vec2::new(right_w, eq_slot_h),
+                                    egui::Layout::top_down(Align::Min),
+                                    |ui| { self.draw_eq_card(ui, eq_slot_h, right_w); },
                                 );
                                 ui.allocate_ui_with_layout(
                                     Vec2::new(right_w, light_h),
@@ -975,6 +1022,209 @@ impl SpeakerApp {
             });
         });
     }
+    fn draw_eq_card(&mut self, ui: &mut egui::Ui, height: f32, width: f32) {
+        if !self.eq_expanded {
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+            let resp = ui.interact(rect, ui.id().with("eq_expand_bar"), Sense::click());
+            let bg = if resp.hovered() {
+                Color32::from_rgb(29, 34, 40)
+            } else {
+                SURFACE
+            };
+            ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
+            ui.painter().rect_stroke(rect, CornerRadius::same(8), Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
+            ui.painter().text(
+                Pos2::new(rect.min.x + CARD_PAD, rect.center().y),
+                Align2::LEFT_CENTER,
+                "均衡器",
+                FontId::proportional(15.0),
+                TEXT_MAIN,
+            );
+            ui.painter().text(
+                Pos2::new(rect.min.x + CARD_PAD + 52.0, rect.center().y + 1.0),
+                Align2::LEFT_CENTER,
+                "10 段",
+                FontId::proportional(11.0),
+                TEXT_DIM,
+            );
+            let status = if self.state.eq.iter().all(|&v| v == 0) { "平直" } else { "自定义" };
+            ui.painter().text(
+                Pos2::new(rect.max.x - CARD_PAD - 24.0, rect.center().y),
+                Align2::RIGHT_CENTER,
+                status,
+                FontId::proportional(12.0),
+                TEXT_SUB,
+            );
+            draw_eq_triangle(ui, Pos2::new(rect.max.x - CARD_PAD - 10.0, rect.center().y), false, TEXT_SUB);
+            if resp.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if resp.clicked() {
+                self.toggle_eq_expanded(ui.ctx());
+            }
+            return;
+        }
+
+        card_frame().show(ui, |ui| {
+            let inner_w = (width - 2.0 * CARD_PAD).max(200.0);
+            ui.set_width(inner_w);
+            ui.set_min_height((height - 2.0 * CARD_PAD - 2.0).max(100.0));
+            ui.spacing_mut().item_spacing = Vec2::new(SP_SM, SP_SM);
+            let mut do_reset = false;
+            let mut do_collapse = false;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = SP_XS;
+                ui.label(RichText::new("均衡器").size(15.0).color(TEXT_MAIN).strong());
+                ui.label(RichText::new("10 段 · Hz").size(11.0).color(TEXT_DIM));
+                ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = SP_SM;
+                    if ui.add(small_button("收起")).clicked() {
+                        do_collapse = true;
+                    }
+                    let reset_resp = ui.add(small_button("重置"));
+                    if reset_resp.clicked() {
+                        do_reset = true;
+                    }
+                });
+            });
+            if do_reset {
+                self.state.eq = [0; 10];
+                self.last_eq_sent = Some(Instant::now());
+                self.send_cmd(Command::SetEq([0; 10]));
+            }
+            if do_collapse {
+                self.toggle_eq_expanded(ui.ctx());
+                return;
+            }
+            ui.add_space(SP_XS);
+
+            // 10 列竖向滑块区域（底部 32px 预留给频点标签，不与底部提示重叠）
+            let area_h = 172.0_f32;
+            let (area_rect, _) = ui.allocate_exact_size(Vec2::new(inner_w, area_h), Sense::hover());
+            let top_pad = 8.0_f32;
+            let track_top = area_rect.min.y + top_pad;
+            let track_bot = area_rect.max.y - 32.0;
+            let usable_h = (track_bot - track_top).max(1.0);
+            let mid_y = (track_top + track_bot) / 2.0;
+            let col_w = inner_w / 10.0;
+            let mut handle_pts = [Pos2::ZERO; 10];
+
+            for idx in 0..10 {
+                let enabled = idx >= 2 || self.state.rx_connected;
+                let cx = area_rect.min.x + (idx as f32 + 0.5) * col_w;
+                let sense = if enabled { Sense::click_and_drag() } else { Sense::hover() };
+                let hit_rect = Rect::from_min_max(
+                    Pos2::new(area_rect.min.x + idx as f32 * col_w, area_rect.min.y),
+                    Pos2::new(area_rect.min.x + (idx + 1) as f32 * col_w, track_bot),
+                );
+                let resp = ui.interact(hit_rect, ui.id().with(("eq_band", idx)), sense);
+
+                if enabled && (resp.drag_started() || resp.dragged() || resp.clicked()) {
+                    if let Some(pos) = resp.interact_pointer_pos() {
+                        let frac = 1.0 - ((pos.y - track_top) / usable_h).clamp(0.0, 1.0);
+                        let v = (frac * 12.0 - 6.0).round().clamp(-6.0, 6.0) as i8;
+                        self.dragging_eq = true;
+                        self.state.eq[idx] = v;
+                        let should_send = match self.last_eq_sent {
+                            Some(t) => t.elapsed() >= Duration::from_millis(80),
+                            None => true,
+                        };
+                        if should_send {
+                            self.send_cmd(Command::SetEq(self.state.eq));
+                            self.last_eq_sent = Some(Instant::now());
+                        }
+                        ui.ctx().request_repaint();
+                    }
+                }
+                if enabled && (resp.drag_stopped() || resp.clicked()) {
+                    self.dragging_eq = false;
+                    self.send_cmd(Command::SetEq(self.state.eq));
+                    self.last_eq_sent = Some(Instant::now());
+                }
+
+                let val = self.state.eq[idx].clamp(-6, 6) as i32;
+                let hy = track_bot - ((val + 6) as f32 / 12.0) * usable_h;
+                handle_pts[idx] = Pos2::new(cx, hy);
+
+                // 轨道与 0dB 中线
+                let track_rect = Rect::from_min_max(
+                    Pos2::new(cx - 3.0, track_top),
+                    Pos2::new(cx + 3.0, track_bot),
+                );
+                ui.painter().rect_filled(track_rect, CornerRadius::same(3), Color32::from_rgb(20, 24, 29));
+                ui.painter().rect_stroke(track_rect, CornerRadius::same(3), Stroke::new(1.0_f32, BORDER), StrokeKind::Inside);
+                let mid_col = if enabled { TEXT_DIM } else { ELEVATED };
+                ui.painter().line_segment(
+                    [Pos2::new(cx - 11.0, mid_y), Pos2::new(cx + 11.0, mid_y)],
+                    Stroke::new(1.0_f32, mid_col),
+                );
+
+                // 0dB 到当前手柄的增益段
+                let seg_top = hy.min(mid_y);
+                let seg_bot = hy.max(mid_y);
+                if seg_bot - seg_top > 0.5 {
+                    let seg_col = if enabled {
+                        ACCENT
+                    } else {
+                        Color32::from_rgba_unmultiplied(107, 118, 132, 110)
+                    };
+                    ui.painter().rect_filled(
+                        Rect::from_min_max(Pos2::new(cx - 2.0, seg_top), Pos2::new(cx + 2.0, seg_bot)),
+                        CornerRadius::ZERO,
+                        seg_col,
+                    );
+                }
+
+                // 手柄
+                let handle_rect = Rect::from_center_size(Pos2::new(cx, hy), Vec2::new(24.0, 12.0));
+                if enabled {
+                    let fill = if resp.hovered() || resp.dragged() { ACCENT } else { ELEVATED };
+                    ui.painter().rect_filled(handle_rect, CornerRadius::same(4), fill);
+                    ui.painter().rect_stroke(handle_rect, CornerRadius::same(4), Stroke::new(1.2_f32, ACCENT), StrokeKind::Inside);
+                    ui.painter().line_segment(
+                        [Pos2::new(cx - 7.0, hy), Pos2::new(cx + 7.0, hy)],
+                        Stroke::new(1.5_f32, if fill == ACCENT { CANVAS } else { ACCENT }),
+                    );
+                    if resp.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                } else {
+                    ui.painter().rect_filled(handle_rect, CornerRadius::same(4), Color32::from_rgb(40, 46, 54));
+                    ui.painter().rect_stroke(handle_rect, CornerRadius::same(4), Stroke::new(1.0_f32, TEXT_DIM), StrokeKind::Inside);
+                }
+
+                let tip = if enabled {
+                    format!("{} · {:+} dB（拖动调节，-6 ~ +6）", EQ_FREQ_LABELS[idx], val)
+                } else {
+                    format!("{} · 需连接低音炮后调节", EQ_FREQ_LABELS[idx])
+                };
+                resp.on_hover_text(tip);
+
+                // 列底频点标签
+                ui.painter().text(
+                    Pos2::new(cx, area_rect.max.y - 14.0),
+                    Align2::CENTER_CENTER,
+                    EQ_FREQ_LABELS[idx],
+                    FontId::proportional(11.0),
+                    if enabled { TEXT_SUB } else { TEXT_DIM },
+                );
+            }
+
+            // EQ 折线（叠在手柄上方，弱化不透明度避免遮挡读数）
+            let line_col = Color32::from_rgba_unmultiplied(111, 168, 200, 90);
+            for i in 0..9 {
+                ui.painter().line_segment([handle_pts[i], handle_pts[i + 1]], Stroke::new(1.2_f32, line_col));
+            }
+
+            // 底部提示小字
+            let hint = if self.state.rx_connected {
+                "支持 -6 ~ +6 dB 调节 · 切换音效模式会覆盖当前均衡曲线"
+            } else {
+                "前 2 段（31/63Hz）需连接低音炮解锁 · 切换音效会覆盖曲线"
+            };
+            ui.label(RichText::new(hint).size(11.0).color(TEXT_DIM));
+        });
+    }
     fn draw_light_card(&mut self, ui: &mut egui::Ui, height: f32, width: f32) {
         card_frame().show(ui, |ui| {
             let inner_w = (width - 2.0 * CARD_PAD).max(200.0);
@@ -1196,6 +1446,22 @@ impl eframe::App for SpeakerApp {
         self.on_exit_impl();
     }
 }
+fn draw_eq_triangle(ui: &egui::Ui, center: Pos2, up: bool, col: Color32) {
+    let pts = if up {
+        vec![
+            Pos2::new(center.x - 4.5, center.y + 2.5),
+            Pos2::new(center.x + 4.5, center.y + 2.5),
+            Pos2::new(center.x, center.y - 3.0),
+        ]
+    } else {
+        vec![
+            Pos2::new(center.x - 4.5, center.y - 2.5),
+            Pos2::new(center.x + 4.5, center.y - 2.5),
+            Pos2::new(center.x, center.y + 3.0),
+        ]
+    };
+    ui.painter().add(egui::Shape::convex_polygon(pts, col, Stroke::NONE));
+}
 fn card_frame() -> Frame {
     Frame::NONE
         .fill(SURFACE)
@@ -1332,11 +1598,11 @@ unsafe fn apply_dwm_dark_frame() {
         fn GetActiveWindow() -> *mut core::ffi::c_void;
     }
     type DwmSetFn = unsafe extern "system" fn(*mut core::ffi::c_void, u32, *const core::ffi::c_void, u32) -> i32;
-    let lib = LoadLibraryW("dwmapi.dll ".encode_utf16().collect::<Vec<u16>>().as_ptr());
+    let lib = LoadLibraryW("dwmapi.dll\0".encode_utf16().collect::<Vec<u16>>().as_ptr());
     if lib.is_null() {
         return;
     }
-    let p = GetProcAddress(lib, b"DwmSetWindowAttribute ".as_ptr());
+    let p = GetProcAddress(lib, b"DwmSetWindowAttribute\0".as_ptr());
     if p.is_null() {
         return;
     }

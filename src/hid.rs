@@ -1,5 +1,5 @@
 //! Win32 HID Feature/Output 读写（基于 windows-sys，不用 hidapi crate）。
-use crate::protocol::{base_query_frame, parse_feature_report, set_param_frame};
+use crate::protocol::{base_query_frame, parse_feature_report, set_eq_frame, set_param_frame};
 use crate::types::DeviceState;
 use std::thread;
 use std::time::Duration;
@@ -223,6 +223,38 @@ impl HidDevice {
             }
         }
         Err(format!("写入参数 {}={} 失败：{}", param, value, last_err))
+    }
+
+    /// 写 10 段 EQ（Output report 257B，17 字节规范帧放 buf[1..18]），最多 4 次尝试、间隔 150ms。
+    pub fn write_eq(&mut self, values_db: &[i8; 10]) -> Result<(), String> {
+        if self.closed || self.handle.is_null() || self.handle == INVALID_HANDLE_VALUE {
+            return Err("HID 设备句柄已关闭".into());
+        }
+        let frame = set_eq_frame(values_db);
+        let mut buf = [0u8; 257];
+        buf[1..18].copy_from_slice(&frame);
+
+        let mut last_err = String::new();
+        for attempt in 0..4 {
+            let mut written: u32 = 0;
+            let ok = unsafe {
+                WriteFile(
+                    self.handle,
+                    buf.as_ptr(),
+                    buf.len() as u32,
+                    &mut written,
+                    std::ptr::null_mut(),
+                )
+            };
+            if ok != 0 && written as usize == buf.len() {
+                return Ok(());
+            }
+            last_err = unsafe { format!("WriteFile 失败 (错误码 {}, 写入 {} 字节)", GetLastError(), written) };
+            if attempt < 3 {
+                thread::sleep(Duration::from_millis(150));
+            }
+        }
+        Err(format!("写入均衡器参数失败：{}", last_err))
     }
 
     pub fn pid(&self) -> u16 {

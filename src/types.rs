@@ -105,6 +105,7 @@ pub struct DeviceState {
     pub channel_prompt: bool,      // 134: 通道提示音开关 1=开 0=关
     pub channel_prompt_level: u8,  // 135: 通道提示音大小 0=小 1=默认 2=大
     pub power_notice: bool,        // 142: 开机/关机提示音（142 极性按 1开0关实现，如真机实测相反再调）
+    pub eq: [i8; 10],              // 140: 10 段 EQ（单位 dB，-6..=6；0、1 段仅低音炮接入时可调）
 }
 
 impl Default for DeviceState {
@@ -125,6 +126,7 @@ impl Default for DeviceState {
             channel_prompt: true,
             channel_prompt_level: 1,
             power_notice: true,
+            eq: [0; 10],
         }
     }
 }
@@ -151,6 +153,7 @@ pub enum Command {
     SetChannelPrompt(bool),        // 134
     SetChannelPromptLevel(u8),     // 135: 0=小 1=默认 2=大
     SetPowerNotice(bool),          // 142
+    SetEq([i8; 10]),               // 140: 10 段 EQ（dB，-6..=6）
     Reconnect,             // 手动重连/立即读一次
     RefreshState,          // 立即读一次 BaseQuery
     Shutdown,              // 退出 worker

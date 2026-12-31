@@ -21,6 +21,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 const VOLUME_THROTTLE: Duration = Duration::from_millis(100);
+const EQ_THROTTLE: Duration = Duration::from_millis(400);
 const INITIAL_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(10);
 
@@ -32,6 +33,8 @@ struct Worker {
     last_nonzero_volume: u8,
     last_written_volume: u8,
     pending_volume: Option<(u8, Instant)>,
+    pending_eq: Option<([i8; 10], Instant)>,
+    last_sent_eq: [i8; 10],
     backoff: Duration,
     next_reconnect: Option<Instant>,
     last_connect_attempt: Instant,
@@ -65,6 +68,8 @@ impl Worker {
                     self.note_volume(s.volume);
                     self.last_written_volume = s.volume;
                     self.pending_volume = None;
+                    self.last_sent_eq = s.eq;
+                    self.pending_eq = None;
                     self.dev = Some(d);
                     self.backoff = INITIAL_BACKOFF;
                     self.next_reconnect = None;
@@ -88,6 +93,7 @@ impl Worker {
     fn handle_disconnect(&mut self, err: String) {
         self.dev = None; // 关闭旧句柄
         self.pending_volume = None;
+        self.pending_eq = None;
         self.emit(WorkerEvent::Disconnected(err));
         self.schedule_reconnect();
     }
@@ -102,6 +108,30 @@ impl Worker {
             self.write_volume_raw(v);
         }
         true
+    }
+
+    /// 冲刷 400ms 合并窗口内的 EQ 写入；失败仅报错不断连，并清空 pending_eq 防止死循环连发。
+    fn flush_eq(&mut self) {
+        if let Some((arr, _)) = self.pending_eq.take() {
+            if arr == self.last_sent_eq {
+                self.state.eq = arr;
+                return;
+            }
+            if let Some(d) = self.dev.as_mut() {
+                match d.write_eq(&arr) {
+                    Ok(()) => {
+                        self.last_sent_eq = arr;
+                        self.state.eq = arr;
+                        self.emit(WorkerEvent::StateUpdated(self.state.clone()));
+                    }
+                    Err(e) => {
+                        self.emit(WorkerEvent::Error(format!("设置均衡器失败：{e}（可重试）")));
+                    }
+                }
+            } else {
+                self.emit(WorkerEvent::Error("设置均衡器失败：设备未连接".into()));
+            }
+        }
     }
 
     fn write_volume_raw(&mut self, v: u8) -> bool {
@@ -165,6 +195,7 @@ impl Worker {
 
     fn try_refresh_or_reconnect(&mut self, force_open: bool) {
         if self.dev.is_some() && !force_open {
+            self.flush_eq();
             if !self.flush_volume() {
                 return;
             }
@@ -172,6 +203,8 @@ impl Worker {
                 match d.query_state() {
                     Ok(mut s) => {
                         if let Some(dref) = self.dev.as_ref() { s.pid = dref.pid(); }
+                        self.last_sent_eq = s.eq;
+                        self.pending_eq = None;
                         self.state = s.clone();
                         self.note_volume(s.volume);
                         self.last_written_volume = s.volume;
@@ -181,6 +214,7 @@ impl Worker {
                 }
             }
         } else {
+            self.flush_eq();
             self.flush_volume();
             match self.open_and_query() {
                 Ok(s) => self.emit(WorkerEvent::Connected(s)),
@@ -212,6 +246,14 @@ impl Worker {
                 let rem = target.saturating_duration_since(now);
                 wait_dur = Some(rem);
             }
+            if let Some((_, ts)) = self.pending_eq {
+                let target = ts + EQ_THROTTLE;
+                let rem = target.saturating_duration_since(now);
+                wait_dur = Some(match wait_dur {
+                    Some(w) => w.min(rem),
+                    None => rem,
+                });
+            }
             if let Some(at) = self.next_reconnect {
                 let rem = at.saturating_duration_since(now);
                 wait_dur = Some(match wait_dur {
@@ -233,14 +275,20 @@ impl Worker {
                 Err(RecvTimeoutError::Disconnected) => break,
             };
 
-            // 1. 定时器维护：先处理音量节流与退避重连（无新指令时）
+            // 1. 定时器维护：先处理音量/EQ 节流与退避重连（无新指令时）
             if cmd_opt.is_none() {
-                // 温和轮询同步硬件旋钮（仅在窗口可见、无待写音量、已连接时；隐藏到托盘时完全不读设备）
+                if let Some((_, ts)) = self.pending_eq {
+                    if ts.elapsed() >= EQ_THROTTLE {
+                        self.flush_eq();
+                    }
+                }
+                // 温和轮询同步硬件旋钮（仅在窗口可见、无待写音量/EQ、已连接时；隐藏到托盘时完全不读设备）
                 let win_vis = is_main_window_visible();
                 let just_shown = win_vis && !self.was_win_visible;
                 self.was_win_visible = win_vis;
                 if self.dev.is_some()
                     && self.pending_volume.is_none()
+                    && self.pending_eq.is_none()
                     && self.next_reconnect.is_none()
                     && win_vis
                     && (just_shown || self.consecutive_query_failures == 0 || true)
@@ -313,9 +361,28 @@ impl Worker {
             // 2. 指令处理
             match cmd_opt {
                 Some(Command::Shutdown) | None => {
+                    self.flush_eq();
                     self.flush_volume();
                     self.dev = None;
                     break;
+                }
+                Some(Command::SetEq(raw)) => {
+                    let mut arr = [0i8; 10];
+                    for (i, v) in raw.iter().enumerate() {
+                        arr[i] = (*v).clamp(-6, 6);
+                    }
+                    self.state.eq = arr;
+                    self.emit(WorkerEvent::StateUpdated(self.state.clone()));
+                    if arr != self.last_sent_eq {
+                        // 首次变更记录起始时间，400ms 窗口内连续拖动只写一次最新值
+                        let ts = match self.pending_eq {
+                            Some((_, old_ts)) => old_ts,
+                            None => Instant::now(),
+                        };
+                        self.pending_eq = Some((arr, ts));
+                    } else {
+                        self.pending_eq = None;
+                    }
                 }
                 Some(Command::SetVolume(v_raw)) => {
                     let v = v_raw.min(16);
@@ -370,6 +437,7 @@ impl Worker {
                             self.try_refresh_or_reconnect(true);
                         }
                         Command::SetChannel(ch) => {
+                            self.flush_eq();
                             if !self.flush_volume() {
                                 continue;
                             }
@@ -389,6 +457,7 @@ impl Worker {
                         }
                         Command::SetVolume(_) => {}
                         _ => {
+                            self.flush_eq();
                             if !self.flush_volume() {
                                 continue;
                             }
@@ -466,7 +535,7 @@ impl Worker {
                                         "设置开机/关机提示音",
                                     );
                                 }
-                                Command::SetVolume(_) | Command::SetChannel(_) | Command::Reconnect | Command::RefreshState => {
+                                Command::SetVolume(_) | Command::SetChannel(_) | Command::Reconnect | Command::RefreshState | Command::SetEq(_) => {
                                 }
                                 Command::Shutdown => break,
                             }
@@ -491,6 +560,8 @@ pub fn spawn_worker(
         last_nonzero_volume: 5,
         last_written_volume: DeviceState::default().volume,
         pending_volume: None,
+        pending_eq: None,
+        last_sent_eq: DeviceState::default().eq,
         backoff: INITIAL_BACKOFF,
         next_reconnect: None,
         last_connect_attempt: Instant::now() - Duration::from_secs(5),

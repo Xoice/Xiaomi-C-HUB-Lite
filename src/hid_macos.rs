@@ -94,6 +94,22 @@ impl HidDevice {
         result
     }
 
+    pub fn write_eq(&mut self, values_db: &[i8; 10]) -> Result<(), String> {
+        // EQ 17 字节规范帧（a5 5a fc 0c 8c 02 + 10字节 + 16），report ID 0，长度为 17 有效字节
+        let frame = crate::protocol::set_eq_frame(values_db);
+        let mut report = [0; 256];
+        report[..frame.len()].copy_from_slice(&frame);
+        let mut result = self.report(false, 2, &mut report);
+        for _ in 0..3 {
+            if result.is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(120));
+            result = self.report(false, 2, &mut report);
+        }
+        result
+    }
+
     pub fn pid(&self) -> u16 {
         self.pid
     }

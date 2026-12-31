@@ -12,6 +12,7 @@ pub const PARAM_VOLUME: u8 = 116;          // 0x74 音量 0..16
 pub const PARAM_CHANNEL: u8 = 133;      // 0x85 通道 0=USB 1=蓝牙 2=AUX
 pub const PARAM_CHANNEL_PROMPT_FLAG: u8 = 134; // 0x86 通道提示音开关 0/1
 pub const PARAM_CHANNEL_PROMPT_VOL: u8 = 135;  // 0x87 通道提示音大小 0=小 1=默认 2=大
+pub const PARAM_EQ: u8 = 140;              // 0x8c 10 段 EQ（每段线上字节 = dB + 6，0..=12）
 pub const PARAM_POWER_NOTICE: u8 = 142;        // 0x8e 开机/关机提示音（142 极性按 1开0关实现，如真机实测相反再调）
 pub const PARAM_BASE_QUERY: u8 = 144;      // 0x90 BaseQuery
 
@@ -21,6 +22,17 @@ pub fn base_query_frame() -> [u8; 8] {
 
 pub fn set_param_frame(param: u8, value: u8) -> [u8; 8] {
     [0xa5, 0x5a, 0xfc, 0x03, param, 0x02, value, 0x16]
+}
+
+/// 构造 10 段 EQ 写帧：a5 5a fc 0c 8c 02 <10 字节 dB+6> 16（共 17 字节：4 + L=12 + 1）
+pub fn set_eq_frame(values_db: &[i8; 10]) -> [u8; 17] {
+    let mut frame = [0u8; 17];
+    frame[0..6].copy_from_slice(&[0xa5, 0x5a, 0xfc, 0x0c, PARAM_EQ, 0x02]);
+    for (i, &v) in values_db.iter().enumerate() {
+        frame[6 + i] = (v.clamp(-6, 6) + 6) as u8;
+    }
+    frame[16] = 0x16;
+    frame
 }
 
 /// 解析 Feature 读返回的数据（支持传入 129B 含 report id 0 的原始缓冲，或 buf[0]==0xa5 的帧切片）。
@@ -62,6 +74,7 @@ pub fn parse_feature_report(buf: &[u8]) -> Result<DeviceState, String> {
         channel_prompt: true,
         channel_prompt_level: 1,
         power_notice: true,
+        eq: [0; 10],
     };
 
     let body = &frame[6..];
@@ -92,6 +105,11 @@ pub fn parse_feature_report(buf: &[u8]) -> Result<DeviceState, String> {
         } else if i + 2 < body.len() && body[i] == 133 && body[i + 1] == 4 {
             let vals = &body[i + 2..i + 6];
             st.channel = vals.iter().position(|&v| v == 2).unwrap_or(0);
+        } else if i + 12 <= body.len() && body[i] == PARAM_EQ && body[i + 1] == 10 {
+            for j in 0..10 {
+                let b = body[i + 2 + j];
+                st.eq[j] = if b <= 12 { b as i8 - 6 } else { 0 };
+            }
         }
         i += 1;
     }
@@ -135,6 +153,7 @@ mod tests {
         assert!(st.channel_prompt);
         assert_eq!(st.channel_prompt_level, 2);
         assert!(st.power_notice);
+        assert_eq!(st.eq, [0; 10]);
         assert_eq!(set_param_frame(PARAM_CHANNEL_PROMPT_FLAG, 0), [0xa5, 0x5a, 0xfc, 0x03, 134, 0x02, 0, 0x16]);
         assert_eq!(set_param_frame(PARAM_CHANNEL_PROMPT_VOL, 2), [0xa5, 0x5a, 0xfc, 0x03, 135, 0x02, 2, 0x16]);
         assert_eq!(set_param_frame(PARAM_POWER_NOTICE, 1), [0xa5, 0x5a, 0xfc, 0x03, 142, 0x02, 1, 0x16]);
@@ -158,5 +177,26 @@ mod tests {
     fn rejects_bad_header_and_short_buffer() {
         assert!(parse_feature_report(&[0u8; 4]).is_err());
         assert!(parse_feature_report(&[0, 1, 2, 3, 4, 5, 6, 7]).is_err());
+    }
+
+    #[test]
+    fn parses_nonzero_eq_and_ignores_out_of_range_bytes() {
+        let hex = "a55afc62900330010631010a4001047901000000000000008c0a030a06000c0d010608038e010116";
+        let frame = hex_to_bytes(hex);
+        let st = parse_feature_report(&frame).unwrap();
+        assert_eq!(st.eq, [-3, 4, 0, -6, 6, 0, -5, 0, 2, -3].map(|v: i32| v as i8));
+    }
+
+    #[test]
+    fn builds_set_eq_frame_with_clamp() {
+        assert_eq!(
+            set_eq_frame(&[0; 10]),
+            [0xa5, 0x5a, 0xfc, 0x0c, 0x8c, 0x02, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 0x16]
+        );
+        let f = set_eq_frame(&[-12, 12, -6, 6, -1, 1, 0, 3, -3, 20]);
+        assert_eq!(
+            f,
+            [0xa5, 0x5a, 0xfc, 0x0c, 0x8c, 0x02, 0, 12, 0, 12, 5, 7, 6, 9, 3, 12, 0x16]
+        );
     }
 }
